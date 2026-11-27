@@ -9,10 +9,10 @@ UPSTREAM = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
 UA = {"User-Agent": "Mozilla/5.0"}
 
 
-def fetch(url, timeout=10):
+def fetch(url, timeout=8, limit=131072):
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace"), r.geturl()
+        return r.read(limit).decode("utf-8", "replace"), r.geturl()
 
 
 def parse(text):
@@ -45,10 +45,10 @@ def alive(url):
 
 
 def main():
-    text, _ = fetch(UPSTREAM, 30)
+    text, _ = fetch(UPSTREAM, 30, limit=10_000_000)
     entries = parse(text)
     assert len(entries) >= text.count("#EXTINF") * 0.9, "parsed far fewer entries than EXTINF lines"
-    with concurrent.futures.ThreadPoolExecutor(32) as ex:
+    with concurrent.futures.ThreadPoolExecutor(64) as ex:
         ok = list(ex.map(lambda e: alive(e[1]), entries))
     kept = [e for e, k in zip(entries, ok) if k]
     with open("playlist.m3u", "w", encoding="utf-8") as f:
