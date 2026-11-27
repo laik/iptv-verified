@@ -12,7 +12,7 @@ UA = {"User-Agent": "Mozilla/5.0"}
 def fetch(url, timeout=10):
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(65536).decode("utf-8", "replace"), r.geturl()
+        return r.read().decode("utf-8", "replace"), r.geturl()
 
 
 def parse(text):
@@ -47,6 +47,7 @@ def alive(url):
 def main():
     text, _ = fetch(UPSTREAM, 30)
     entries = parse(text)
+    assert len(entries) >= text.count("#EXTINF") * 0.9, "parsed far fewer entries than EXTINF lines"
     with concurrent.futures.ThreadPoolExecutor(32) as ex:
         ok = list(ex.map(lambda e: alive(e[1]), entries))
     kept = [e for e, k in zip(entries, ok) if k]
