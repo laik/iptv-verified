@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Keep only Free-TV/IPTV channels whose HLS manifest actually responds."""
 import concurrent.futures
+import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -28,20 +30,45 @@ def parse(text):
     return entries
 
 
-def alive(url):
+def best_variant(body):
+    """Highest-bandwidth variant of a master playlist: (url, bandwidth, height)."""
+    best, lines = None, body.splitlines()
+    for i, l in enumerate(lines):
+        if l.startswith("#EXT-X-STREAM-INF:"):
+            m = re.search(r"BANDWIDTH=(\d+)", l)
+            bw = int(m.group(1)) if m else 0
+            m = re.search(r"RESOLUTION=\d+x(\d+)", l)
+            h = int(m.group(1)) if m else 0
+            url = next((x.strip() for x in lines[i + 1:]
+                        if x.strip() and not x.startswith("#")), None)
+            if url and (best is None or bw > best[1]):
+                best = (url, bw, h)
+    return best
+
+
+def probe(url):
+    """(height, bandwidth, -latency) if manifest, variant and first segment
+    all respond; None otherwise. Latency rounded to 0.5s to keep daily order stable."""
+    t0 = time.monotonic()
     try:
         body, base = fetch(url)
         if "#EXTM3U" not in body:
-            return False
-        if "#EXT-X-STREAM-INF" in body:
-            # master playlist: the variant must respond too
-            variant = next(l.strip() for l in body.splitlines()
-                           if l.strip() and not l.startswith("#"))
-            body, _ = fetch(urllib.parse.urljoin(base, variant))
-            return "#EXTM3U" in body
-        return True
+            return None
+        h = bw = 0
+        v = best_variant(body)
+        if v:
+            vurl, bw, h = v
+            body, base = fetch(urllib.parse.urljoin(base, vurl))
+            if "#EXTM3U" not in body:
+                return None
+        seg = next((l.strip() for l in body.splitlines()
+                    if l.strip() and not l.startswith("#")), None)
+        if not seg:
+            return None
+        fetch(urllib.parse.urljoin(base, seg), limit=65536)
+        return (h, bw, -round((time.monotonic() - t0) * 2) / 2)
     except Exception:
-        return False
+        return None
 
 
 def main():
@@ -49,10 +76,11 @@ def main():
     entries = parse(text)
     assert len(entries) >= text.count("#EXTINF") * 0.9, "parsed far fewer entries than EXTINF lines"
     with concurrent.futures.ThreadPoolExecutor(64) as ex:
-        ok = list(ex.map(lambda e: alive(e[1]), entries))
-    kept = [e for e, k in zip(entries, ok) if k]
+        scores = list(ex.map(lambda e: probe(e[1]), entries))
+    kept = [(e, s) for e, s in zip(entries, scores) if s]
+    kept.sort(key=lambda x: x[1], reverse=True)
     with open("playlist.m3u", "w", encoding="utf-8") as f:
-        f.write("#EXTM3U\n" + "".join(f"{i}\n{u}\n" for i, u in kept))
+        f.write("#EXTM3U\n" + "".join(f"{i}\n{u}\n" for (i, u), _ in kept))
     print(f"{len(kept)}/{len(entries)} channels alive")
 
 
@@ -62,6 +90,10 @@ if __name__ == "__main__":
                    '#EXTINF:-1,Y\nrtsp://b/2\n#EXTINF:-1,Z\nhttps://c/3.m3u8\n')
         assert es == [('#EXTINF:-1 tvg-id="x",X', 'http://a/1.m3u8'),
                       ('#EXTINF:-1,Z', 'https://c/3.m3u8')], es
+        master = ('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n'
+                  '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhi.m3u8\n')
+        assert best_variant(master) == ('hi.m3u8', 5000000, 1080), best_variant(master)
+        assert best_variant('#EXTM3U\n#EXTINF:6,\nseg0.ts\n') is None
         print("selftest ok")
     else:
         main()

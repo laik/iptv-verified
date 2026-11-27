@@ -1,6 +1,8 @@
 # iptv-verified
 
-每天自动从 [Free-TV/IPTV](https://github.com/Free-TV/IPTV) 上游播放列表筛选出 HLS manifest 实际可访问的频道(主清单 + 首个子清单均返回 `#EXTM3U`),生成 `playlist.m3u`。
+每天自动从 [Free-TV/IPTV](https://github.com/Free-TV/IPTV) 上游播放列表筛选出真实可播的频道:主清单 → 最高码率子清单 → 首个媒体分片(下载前 64KB)三步全部成功才保留,生成 `playlist.m3u`。
+
+**优质频道排前**:按 分辨率 ↓ → 码率 ↓ → 响应速度 ↑ 排序。
 
 订阅地址(导入任意 IPTV 播放器):
 
